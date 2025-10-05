@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>轉盤式選號機</title>
+    <!-- 引入 Tailwind CSS 以進行快速且響應式的樣式設計 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 為轉盤動畫添加平滑的過渡效果 */
+        #wheel {
+            transition: transform 5s cubic-bezier(0.25, 1, 0.5, 1);
+        }
+        /* 自訂字體 */
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+        }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4">
+
+    <div class="bg-white p-6 md:p-8 rounded-2xl shadow-xl w-full max-w-lg text-center">
+        
+        <header>
+            <h1 class="text-3xl font-bold mb-2 text-gray-800">轉盤式選號機</h1>
+            <p class="text-gray-500 mb-6">設定您的抽籤選項，然後點擊開始！</p>
+        </header>
+
+        <!-- 設定區 -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4 text-left">
+            <div>
+                <label for="total-numbers" class="block text-sm font-medium text-gray-700 mb-1">號碼範圍 (1 到 N)</label>
+                <input type="number" id="total-numbers" value="9" min="2" max="50" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+            </div>
+            <div>
+                <label for="excluded-numbers" class="block text-sm font-medium text-gray-700 mb-1">缺席號碼 (用逗號 , 分隔)</label>
+                <input type="text" id="excluded-numbers" placeholder="例如: 3,7" class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+            </div>
+        </div>
+        <button id="generate-wheel" class="w-full bg-gray-200 text-gray-700 font-semibold py-2 px-4 rounded-lg hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-gray-400 transition mb-6">
+            更新轉盤
+        </button>
+
+        <!-- 轉盤區 -->
+        <div class="relative w-72 h-72 sm:w-80 sm:h-80 mx-auto my-4 flex items-center justify-center">
+            <!-- 指針 -->
+            <div class="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-3/4 w-0 h-0 
+                border-l-[15px] border-l-transparent 
+                border-r-[15px] border-r-transparent 
+                border-t-[25px] border-t-red-500 
+                z-10 drop-shadow-md">
+            </div>
+            <canvas id="wheel" width="600" height="600" class="w-full h-full"></canvas>
+        </div>
+
+        <!-- 控制與結果區 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button id="spin-button" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition text-xl shadow-lg disabled:bg-gray-400 disabled:cursor-not-allowed">
+                開始抽籤
+            </button>
+            <button id="reset-button" class="w-full bg-green-500 text-white font-bold py-3 px-4 rounded-lg hover:bg-green-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500 transition text-xl shadow-lg hidden">
+                重置轉盤
+            </button>
+        </div>
+        <div id="result" class="mt-6 p-4 bg-blue-50 rounded-lg min-h-[60px] flex items-center justify-center border border-blue-200">
+            <p class="text-lg font-semibold text-gray-700">祝您好運！</p>
+        </div>
+
+        <!-- 已抽出號碼區 -->
+        <div class="mt-6 text-left">
+            <h3 class="font-semibold text-gray-700">已抽出號碼：</h3>
+            <div id="drawn-numbers-container" class="mt-2 p-3 bg-gray-50 rounded-lg border min-h-[40px] flex flex-wrap gap-2">
+                <span class="text-gray-400">尚未抽出任何號碼。</span>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        // DOM 元素獲取
+        const canvas = document.getElementById('wheel');
+        const generateBtn = document.getElementById('generate-wheel');
+        const spinBtn = document.getElementById('spin-button');
+        const resultEl = document.getElementById('result');
+        const totalNumbersInput = document.getElementById('total-numbers');
+        const excludedNumbersInput = document.getElementById('excluded-numbers');
+        const resetBtn = document.getElementById('reset-button');
+        const drawnNumbersContainer = document.getElementById('drawn-numbers-container');
+        const ctx = canvas.getContext('2d');
+
+        // 轉盤設定變數
+        let options = [];
+        let originalOptions = []; // << 新增：儲存原始選項
+        let currentRotation = 0;
+        let isSpinning = false;
+
+        // 預設顏色調色盤
+        const colors = [
+            "#81D4FA", "#A5D6A7", "#FFF59D", "#FFAB91", "#B39DDB", 
+            "#F48FB1", "#80CBC4", "#FFE082", "#CE93D8", "#90CAF9"
+        ];
+
+        /**
+         * 繪製轉盤
+         */
+        function drawRouletteWheel() {
+            const numOptions = options.length;
+            if (numOptions === 0) {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                return;
+            }
+
+            const arcSize = 2 * Math.PI / numOptions;
+            const radius = canvas.width / 2;
+            
+            // 清空畫布
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.font = `bold ${Math.max(18, 40 - numOptions)}px Arial`; // 動態調整字體大小
+
+            for (let i = 0; i < numOptions; i++) {
+                const angle = i * arcSize;
+                
+                // 繪製扇形
+                ctx.beginPath();
+                ctx.fillStyle = colors[i % colors.length];
+                ctx.moveTo(radius, radius);
+                ctx.arc(radius, radius, radius - 5, angle, angle + arcSize);
+                ctx.closePath();
+                ctx.fill();
+
+                // 繪製邊框
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+                // 繪製文字
+                ctx.save();
+                ctx.fillStyle = "#333";
+                ctx.translate(
+                    radius + Math.cos(angle + arcSize / 2) * radius * 0.7,
+                    radius + Math.sin(angle + arcSize / 2) * radius * 0.7
+                );
+                ctx.rotate(angle + arcSize / 2 + Math.PI / 2);
+                const text = options[i];
+                ctx.fillText(text, -ctx.measureText(text).width / 2, 0);
+                ctx.restore();
+            }
+        }
+
+        /**
+         * 根據輸入更新轉盤選項
+         */
+        function updateWheelOptions() {
+            const total = parseInt(totalNumbersInput.value);
+            const excludedStr = excludedNumbersInput.value;
+            
+            if (isNaN(total) || total < 2) {
+                alert('號碼數量必須大於等於 2');
+                return;
+            }
+
+            const excluded = excludedStr.split(',').map(n => parseInt(n.trim())).filter(n => !isNaN(n));
+            
+            let newOptions = [];
+            for (let i = 1; i <= total; i++) {
+                if (!excluded.includes(i)) {
+                    newOptions.push(i);
+                }
+            }
+            
+            options = newOptions;
+            originalOptions = [...newOptions]; // 儲存一份原始設定
+
+            if (options.length < 2) {
+                alert('有效的號碼數量不足，請調整設定。');
+                spinBtn.disabled = true;
+                return;
+            }
+            
+            spinBtn.disabled = false;
+            resetBtn.classList.add('hidden'); // 更新時隱藏重置按鈕
+            resultEl.innerHTML = '<p class="text-lg font-semibold text-gray-700">祝您好運！</p>';
+            drawnNumbersContainer.innerHTML = '<span class="text-gray-400">尚未抽出任何號碼。</span>'; // 清空已抽出列表
+            drawRouletteWheel();
+        }
+
+        /**
+         * 開始旋轉
+         */
+        function spin() {
+            if (isSpinning) return;
+
+            if (options.length < 2) {
+                resultEl.innerHTML = `<p class="text-lg font-bold text-red-500">所有號碼皆已抽出！請重置。</p>`;
+                spinBtn.disabled = true;
+                resetBtn.classList.remove('hidden');
+                return;
+            }
+
+            isSpinning = true;
+            spinBtn.disabled = true;
+            resultEl.innerHTML = '<p class="text-lg font-semibold text-gray-700">轉動中...</p>';
+            
+            // 計算旋轉角度：至少轉5圈，再加上一個隨機角度
+            const randomExtraRotation = Math.random() * 360;
+            const totalRotation = currentRotation + 360 * (5 + Math.random() * 3) + randomExtraRotation;
+
+            canvas.style.transform = `rotate(${totalRotation}deg)`;
+
+            // 在動畫結束後計算並顯示結果
+            setTimeout(() => {
+                isSpinning = false;
+                
+                // 獲取最終停止的角度 (0-360度)
+                const finalAngle = totalRotation % 360;
+                const segmentAngle = 360 / options.length;
+                
+                // 指針是指向頂部 (270度方向)，所以要加上偏移
+                const correctedAngle = (360 - finalAngle + 270) % 360;
+                
+                const winningIndex = Math.floor(correctedAngle / segmentAngle);
+                const winningOption = options[winningIndex];
+                
+                resultEl.innerHTML = `
+                    <p class="text-lg font-semibold text-gray-800">抽中的號碼是：
+                        <span class="text-3xl font-bold text-blue-600 ml-2">${winningOption}</span>
+                    </p>
+                `;
+
+                // --- 新功能：移除已選中項目 ---
+                
+                // 將抽中號碼加入顯示列表
+                const drawnNumberEl = document.createElement('span');
+                drawnNumberEl.className = 'bg-blue-100 text-blue-800 font-semibold px-3 py-1 rounded-full';
+                drawnNumberEl.textContent = winningOption;
+                if (drawnNumbersContainer.querySelector('span.text-gray-400')) {
+                    drawnNumbersContainer.innerHTML = ''; // 第一次抽中時，清除提示文字
+                }
+                drawnNumbersContainer.appendChild(drawnNumberEl);
+
+                // 從選項中移除
+                options = options.filter(opt => opt !== winningOption);
+                
+                // 重新繪製轉盤
+                drawRouletteWheel();
+                
+                // 為了下一次旋轉，將角度標準化
+                currentRotation = totalRotation % 360;
+
+                // 檢查是否所有號碼都抽完了
+                if (options.length < 2) {
+                    if(options.length === 1) { // 如果只剩最後一個
+                        const lastNumberEl = document.createElement('span');
+                        lastNumberEl.className = 'bg-blue-100 text-blue-800 font-semibold px-3 py-1 rounded-full';
+                        lastNumberEl.textContent = options[0];
+                        drawnNumbersContainer.appendChild(lastNumberEl);
+                        options = []; // 清空選項
+                        drawRouletteWheel(); // 清空轉盤畫面
+                    }
+                    resultEl.innerHTML = `<p class="text-lg font-bold text-red-500">所有號碼皆已抽出！</p>`;
+                    spinBtn.disabled = true;
+                    resetBtn.classList.remove('hidden');
+                } else {
+                    spinBtn.disabled = false;
+                }
+
+            }, 5000); // 這個時間必須和 CSS transition 的時間一致
+        }
+
+        /**
+         * 重置轉盤
+         */
+        function resetWheel() {
+            options = [...originalOptions];
+            drawRouletteWheel();
+            spinBtn.disabled = false;
+            resetBtn.classList.add('hidden');
+            resultEl.innerHTML = '<p class="text-lg font-semibold text-gray-700">祝您好運！</p>';
+            drawnNumbersContainer.innerHTML = '<span class="text-gray-400">尚未抽出任何號碼。</span>';
+            currentRotation = 0;
+            // 重置轉盤角度，並暫時取消動畫
+            canvas.style.transition = 'none';
+            canvas.style.transform = 'rotate(0deg)';
+            // 使用 offsetHeight 強制瀏覽器重繪，以立即應用樣式
+            canvas.offsetHeight; 
+            // 重新啟用動畫效果，為下一次旋轉做準備
+            canvas.style.transition = 'transform 5s cubic-bezier(0.25, 1, 0.5, 1)';
+        }
+
+        // 事件監聽器
+        generateBtn.addEventListener('click', updateWheelOptions);
+        spinBtn.addEventListener('click', spin);
+        resetBtn.addEventListener('click', resetWheel);
+
+        // 頁面載入時初始化轉盤
+        window.onload = () => {
+            updateWheelOptions();
+        };
+    </script>
+</body>
+</html>
+
